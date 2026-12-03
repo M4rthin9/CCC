@@ -148,38 +148,6 @@ export interface StoredSlip {
   archived: boolean;
 }
 
-// Keep the cancellation check and the public status flag on the same evidence rule.
-const PAYMENT_SUBMITTED = "(visSlipSubmittedAt <> '' OR slipImage <> '' OR slip_key <> '' OR slip_base64 <> '')";
-
-export async function getPaymentSubmittedRefs(db: D1Database, refs: string[]): Promise<Set<string>> {
-  if (!refs.length) return new Set();
-  const result = await db
-    .prepare(`SELECT ref FROM reservations WHERE ref IN (SELECT value FROM json_each(?)) AND ${PAYMENT_SUBMITTED}`)
-    .bind(JSON.stringify(refs))
-    .all<{ ref: string }>();
-  return new Set((result.results || []).map(({ ref }) => ref));
-}
-
-export async function cancelUnpaidReservation(
-  db: D1Database,
-  ref: string,
-  status: string,
-  now: string
-): Promise<boolean> {
-  // Test the persisted evidence in the UPDATE, not just in an earlier read.
-  const result = await db
-    .prepare(
-      `UPDATE reservations SET status = 'ยกเลิก', cancelAt = ?, updatedAt = ?,
-      cancellationRole = '', version = version + 1
-      WHERE ref = ? AND status = ?
-      AND status NOT IN ('ชำระแล้ว', 'เสร็จสิ้น', 'คืนเงินแล้ว')
-      AND NOT ${PAYMENT_SUBMITTED}`
-    )
-    .bind(now, now, ref, status)
-    .run();
-  return Number(result.meta.changes) > 0;
-}
-
 const SLIP_SELECT = 'slipImage, slip_key, slip_base64';
 
 function rowToStoredSlip(r: Record<string, unknown> | null, archived: boolean): StoredSlip | null {

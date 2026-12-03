@@ -8,6 +8,7 @@ import {
   getActiveReservations,
   getArchivedReservations,
   getReservationsByPrisonerId,
+  getPaymentSubmittedRefs,
   insertReservation,
   countPublicPrisonerBookings,
   getAllRefs,
@@ -446,7 +447,7 @@ export async function handleLookupByRef(env: Env, params: Record<string, unknown
   if (!ref && !prisonerId) return { status: 'error', message: 'Missing ref or prisonerId' };
 
   const waitlist = visWaitlistEnabled(env);
-  const cacheKey = lookupCacheKey(env, ref, prisonerId) + (waitlist ? ':vis-waitlist' : '');
+  const cacheKey = lookupCacheKey(env, ref, prisonerId) + (waitlist ? ':vis-waitlist' : '') + ':payment-submitted';
   // Staff writes advance this version even when only the reference lookup is
   // explicitly invalidated. Prisoner and co-prisoner searches must refresh too.
   let version: number;
@@ -478,6 +479,13 @@ export async function handleLookupByRef(env: Env, params: Record<string, unknown
   }
 
   const masked = matches.map(maskRowForPublic);
+  const submittedRefs = await getPaymentSubmittedRefs(
+    env.DB,
+    matches.filter((row) => row.status === 'รอชำระเงิน').map((row) => row.ref)
+  );
+  matches.forEach((row, i) => {
+    if (submittedRefs.has(row.ref)) masked[i]!.paymentSubmitted = true;
+  });
   if (waitlist && matches.some((row) => row.bookingType !== BOOKING_TYPE_TABLE)) {
     const queue = await env.DB.prepare(
       `SELECT ref, visQueuedAt, holdExpiresAt, visSlipSubmittedAt

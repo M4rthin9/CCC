@@ -13,7 +13,7 @@ import {
   handleCreateBooking,
   handlePublicCancelBooking,
 } from '../src/routes/reservations';
-import { handleSaveReservation, handleSaveTableReservation } from '../src/routes/public';
+import { handleLookupByRef, handleSaveReservation, handleSaveTableReservation } from '../src/routes/public';
 import { lastOpenDateISO } from '../src/services/bookingWindow';
 import { TABLE_AGREEMENT_VERSION } from '../src/services/tableAgreement';
 import { CANCELLED } from '../src/constants';
@@ -215,5 +215,30 @@ for (const bookingType of ['prisoner', 'table']) {
   assert.equal(results.filter(Boolean).length, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM reservations').get()!.n, 1);
 }
-sqlite.close();
 console.log('Staff quota override, shared calendar counts and atomic public last-slot checks passed.');
+
+// Use synthetic rows and a real SQLite UPDATE for each kind of slip evidence.
+for (const [suffix, column, status] of [
+  ['pending', 'visSlipSubmittedAt', 'รอชำระเงิน'],
+  ['stored', 'slip_key', 'รอชำระเงิน'],
+  ['base64', 'slip_base64', 'รอชำระเงิน'],
+  ['url', 'slipImage', 'รอชำระเงิน'],
+  ['paid', '', 'ชำระแล้ว'],
+  ['done', '', 'เสร็จสิ้น'],
+] as const) {
+  const ref = 'VIS-POLICY-' + suffix;
+  seed(ref, status);
+  sqlite.prepare('UPDATE reservations SET visitorId = ? WHERE ref = ?').run('FIXTURE-OWNER', ref);
+  if (column) {
+    sqlite.prepare(`UPDATE reservations SET ${column} = ? WHERE ref = ?`).run('fixture-evidence', ref);
+    const lookup = await handleLookupByRef(env, { ref });
+    const [publicRow] = lookup.rows as Record<string, unknown>[];
+    assert.equal(publicRow!.paymentSubmitted, true);
+    assert.equal(publicRow![column], undefined, 'Public status exposes only the flag, not the slip');
+  }
+  const attempt = await handlePublicCancelBooking(env, { ref, visitorId: 'FIXTURE-OWNER' });
+  assert.equal(attempt.changesLocked, true, suffix);
+  assert.equal(sqlite.prepare('SELECT status FROM reservations WHERE ref = ?').get(ref)!.status, status);
+}
+
+sqlite.close();

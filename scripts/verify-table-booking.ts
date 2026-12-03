@@ -111,7 +111,13 @@ const db = {
             .map((column) => column.trim());
           savedBookings.push(Object.fromEntries(columns.map((column, index) => [column, params[index]])));
         }
-        return { success: true, meta: { changes: sql.startsWith('INSERT INTO reservations (') ? 1 : 0 } };
+        return {
+          success: true,
+          meta: {
+            changes:
+              sql.startsWith('INSERT INTO reservations (') || sql.startsWith('UPDATE reservations SET status') ? 1 : 0,
+          },
+        };
       },
     };
     return statement;
@@ -245,7 +251,7 @@ try {
     'ok',
     'older TBL bookings can cancel with a matching passport, regardless of letter case or surrounding whitespace'
   );
-  assert.ok(cancellationWrites.at(-1)?.params.includes('ยกเลิก'));
+  assert.match(cancellationWrites.at(-1)?.sql || '', /SET status = 'ยกเลิก'/);
   assert.ok(cancellationWrites.at(-1)?.params.includes('TBL-LEGACY'));
   assert.equal(
     (await handlePublicCancelBooking(cancellationEnv, { ref: 'TBL-ZERO-ID', visitorId: '0123456789012' })).status,

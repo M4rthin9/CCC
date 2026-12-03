@@ -31,7 +31,6 @@ import {
   updateBookingChargeColumns,
   updateVisitorApprovalColumns,
   getReservationsByRefs,
-  cancelUnpaidReservation,
   updateReservationColumns,
   approveReservationStage,
   updateArchivedReservationColumns,
@@ -608,12 +607,23 @@ export async function handlePublicCancelBooking(
   const prevStatus = String(rows[0]!.status || '');
   if (prevStatus === 'ยกเลิก') return { status: 'ok', noop: true };
 
-  const lockedMessage = 'ส่งสลิปหรือชำระเงินแล้ว ไม่สามารถยกเลิกการจองได้ กรุณาติดต่อเจ้าหน้าที่หากมีข้อสงสัย';
-  if (prevStatus === 'ชำระแล้ว' || prevStatus === 'เสร็จสิ้น') {
-    return { status: 'error', message: lockedMessage, changesLocked: true };
-  }
-  if (!(await cancelUnpaidReservation(env.DB, ref, prevStatus, new Date().toISOString()))) {
-    return { status: 'error', message: lockedMessage, changesLocked: true };
+  const nowIso = new Date().toISOString();
+  if (await getManagedVisPayment(env, rows[0]!)) {
+    const result = await env.DB.prepare(
+      `UPDATE reservations SET status = 'ยกเลิก', cancelAt = ?, updatedAt = ?,
+      cancellationRole = '', version = version + 1
+      WHERE ref = ? AND status = ? AND (status != 'รอชำระเงิน' OR visSlipSubmittedAt = '')`
+    )
+      .bind(nowIso, nowIso, ref, prevStatus)
+      .run();
+    if (Number(result.meta.changes) !== 1)
+      return { status: 'error', message: 'กรุณาติดต่อเจ้าหน้าที่หากอยู่ระหว่างตรวจสอบการชำระเงิน' };
+  } else {
+    await updateReservationColumns(env.DB, ref, [
+      ['status', 'ยกเลิก'],
+      ['cancelAt', nowIso],
+      ['updatedAt', nowIso],
+    ]);
   }
 
   await logEvent(
